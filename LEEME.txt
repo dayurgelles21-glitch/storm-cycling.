@@ -1,0 +1,11 @@
+STORM CYCLING — SITIO WEB
+
+Contenido listo para publicar en GitHub Pages.
+
+1. Sube TODOS los archivos de esta carpeta a la raíz de un repositorio GitHub.
+2. En GitHub: Settings > Pages > Deploy from a branch > main > /(root) > Save.
+3. Espera a que GitHub Pages publique la dirección.
+4. Abre esa dirección en Chrome Android.
+
+index.html es la aplicación web y storm-cycling.html es la descarga HTML independiente.
+La instalación PWA requiere HTTPS. El shell de la app puede quedar almacenado, pero el mapa y los recursos de Leaflet/tiles externos pueden necesitar conexión a Internet.

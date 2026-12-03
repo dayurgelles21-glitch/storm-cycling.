@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Storm Cycling v3.4 — Validación de ruta</title>
+<style>
+:root{--bg:#0b1522;--panel:#132337;--line:#29445e;--txt:#eaf3fb;--muted:#a9bfd3;--accent:#45b4e8;--amber:#ffbf57}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:16px system-ui,Arial}
+header{padding:22px 18px;background:linear-gradient(130deg,#102b46,#07121e);border-bottom:1px solid var(--line)}
+h1{margin:0;font-size:25px;letter-spacing:.08em}header p{margin:5px 0;color:var(--muted)}
+main{max-width:900px;margin:auto;padding:15px;display:grid;gap:14px}
+section{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px}
+h2{font-size:18px;margin:0 0 12px}h3{font-size:15px;margin:15px 0 8px;color:var(--muted)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:10px}
+label{display:block;color:var(--muted);font-size:13px;margin-bottom:5px}
+input,textarea,button{width:100%;background:#081523;border:1px solid var(--line);border-radius:10px;color:var(--txt);padding:11px;font:inherit}
+textarea{min-height:115px;font-family:ui-monospace,monospace;font-size:13px}
+button{background:#17658b;border:0;font-weight:700;cursor:pointer;margin-top:10px}
+button.secondary{background:#29445e}small,.note{color:var(--muted);font-size:12px;line-height:1.5}
+.result{font-size:22px;font-weight:700;color:var(--accent)}.warning{color:var(--amber)}
+table{width:100%;border-collapse:collapse;font-size:13px}th,td{border-bottom:1px solid var(--line);padding:8px;text-align:left}th{color:var(--muted)}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px}.metric{padding:12px;background:#081523;border-radius:12px}.metric span{display:block;color:var(--muted);font-size:12px}.metric strong{font-size:19px}
+</style>
+<style>.nhc-shape-icon{background:transparent!important;border:none!important}</style>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"><style>#cubaMap{height:420px;border-radius:12px;overflow:hidden;border:1px solid var(--line)}@media(max-width:480px){#cubaMap{height:350px}}</style></head>
+<body>
+<header><h1>⛈ STORM CYCLING</h1><p>Planificador personal de expediciones meteorológicas</p><div style="margin-top:12px;max-width:260px"><label for="timezoneOffset">Zona horaria de visualización</label><select id="timezoneOffset" onchange="refreshTimezone()" style="width:100%;background:#081523;border:1px solid var(--line);border-radius:10px;color:var(--txt);padding:11px;font:inherit"><option value="0">UTC+0</option><option value="-12">UTC-12</option><option value="-11">UTC-11</option><option value="-10">UTC-10</option><option value="-9">UTC-9</option><option value="-8">UTC-8</option><option value="-7">UTC-7</option><option value="-6">UTC-6</option><option value="-5">UTC-5</option><option value="-4">UTC-4</option><option value="-3">UTC-3</option><option value="-2">UTC-2</option><option value="-1">UTC-1</option><option value="1">UTC+1</option><option value="2">UTC+2</option><option value="3">UTC+3</option><option value="4">UTC+4</option><option value="5">UTC+5</option><option value="6">UTC+6</option><option value="7">UTC+7</option><option value="8">UTC+8</option><option value="9">UTC+9</option><option value="10">UTC+10</option><option value="11">UTC+11</option><option value="12">UTC+12</option><option value="13">UTC+13</option><option value="14">UTC+14</option></select><small>Los datos introducidos permanecen en UTC.</small></div></header>
+<main>
+<button class="secondary" onclick="clearAllAppData()" style="background:#a83232">🧹 Limpiar todos los datos</button>
+<section><h2>1 · Punto de salida</h2><p class="note">Elige cómo establecer el punto de salida: introduce las coordenadas manualmente, selecciona un punto sobre el mapa o usa la ubicación GPS de tu teléfono.</p>
+<div class="grid"><div><label>Latitud (manual)</label><input id="startLat" type="number" step="any" value="20.3499653" onchange="autoCalculateRoute()"></div><div><label>Longitud (manual)</label><input id="startLon" type="number" step="any" value="-74.5043689" onchange="autoCalculateRoute()"></div></div>
+<button class="secondary" onclick="setManualStart()">📍 Usar coordenadas manuales</button>
+<button class="secondary" onclick="useMapPoint('start')">🗺️ Elegir salida en el mapa</button>
+<button onclick="useLiveLocation()">📱 Usar mi ubicación en tiempo real (GPS)</button>
+<div id="locationStatus" class="note">Puedes editar las coordenadas directamente. GPS: si Chrome lo bloquea al abrir el archivo local, puede ser necesario usar una versión HTTPS.</div>
+</section>
+
+<section><h2>3 · Datos manuales del aviso NHC</h2><p class="note">Primera línea: NOMBRE, AÑO, ID. Después, cada punto termina con CT (tropical), CS (subtropical) o CE (extratropical). El punto -06H puede omitirse. 00H es el inicio del aviso actual.</p><textarea id="nhcRaw" placeholder="MATTHEW, 2004, AL142004&#10;00H 27/2100Z 28.9N 44.0W 30 KT CT&#10;12H 28/0600Z 28.1N 44.1W 30 KT CT"></textarea><button onclick="plotNHC()">🌪️ Dibujar puntos y trayectoria NHC</button><button class="secondary" onclick="clearNHC()">Limpiar trayectoria NHC</button><div id="nhcResult" class="note"></div></section>
+<section><h2>Mapa de Cuba · Carreteras y costa</h2><p class="note">Después de dibujar la trayectoria NHC, toca el lugar exacto donde quieres situar la intercepción. La selección se mostrará en el mapa.</p><div id="cubaMap"></div><p id="mapCoords" class="note">Toca el lugar de la intercepción en el mapa para seleccionar sus coordenadas.</p><button class="secondary" onclick="useMapPoint('start')">Usar punto seleccionado como salida</button></section>
+<section><h2>3 · Intercepción manual con la costa</h2><p class="note">Selecciona el punto de la trayectoria que aparece inmediatamente antes de la intercepción y después toca en el mapa el lugar exacto del cruce. La aplicación utilizará la hora, el viento y la naturaleza del punto seleccionado.</p><div><label for="interceptPreviousPoint">Punto de trayectoria anterior a la intercepción</label><select id="interceptPreviousPoint" style="width:100%;background:#081523;border:1px solid var(--line);border-radius:10px;color:var(--txt);padding:11px;font:inherit"><option value="">Primero dibuja la trayectoria NHC</option></select></div><button onclick="saveManualIntercept()">📍 Confirmar intercepción seleccionada en el mapa</button><p id="manualInterceptStatus" class="note">Primero dibuja la trayectoria, selecciona el punto anterior y toca la costa en el mapa.</p></section>
+<section><h2>4 · Coordenadas de intercepción</h2><p class="note">Se rellenan automáticamente al confirmar la intercepción manual. También puedes corregirlas.</p><div class="grid"><div><label>Latitud de intercepción</label><input id="destLat" type="number" step="any" placeholder="Latitud" onchange="autoCalculateRoute()"></div><div><label>Longitud de intercepción</label><input id="destLon" type="number" step="any" placeholder="Longitud" onchange="autoCalculateRoute()"></div><div><label>Hora del pronóstico (h)</label><input id="destHour" type="number" step="any" placeholder="Ej. 48"></div><div><label>Viento máximo (kt)</label><input id="destWind" type="number" step="any" placeholder="Viento"></div></div>
+</section>
+<section><h2>4 · Ruta en bicicleta</h2><p class="note">Calcula una ruta por carreteras y caminos ciclables usando un servicio de rutas OpenStreetMap. Requiere internet; disponibilidad del servidor puede variar.</p>
+<button onclick="routeBike()">🚲 Calcular ruta ciclista automáticamente</button><div id="routeStatus" class="note">Define las coordenadas de salida e intercepción y pulsa el botón.</div><div id="routeDetails" class="note"></div>
+<div class="grid"><div><label>Distancia de ruta (km)</label><input id="km" type="number" step="any" placeholder="Kilómetros"></div></div>
+<button onclick="calculate()">Calcular tiempo de expedición</button>
+<div id="calculation"></div>
+<div style="margin-top:15px"><h3>Horas de salida automáticas</h3><p class="note">Se calculan simultáneamente las opciones 1 y 2 (rangos) y la opción 3 (hora real), cuando se cumplen sus condiciones.</p><div id="departureResult"></div><div id="routeValidation" style="margin-top:16px"></div></div>
+</section>
+<section><h2>5 · Resumen de expedición</h2><div id="summary" class="note">Todavía no hay cálculo.</div><button class="secondary" onclick="saveData()">Guardar localmente en este dispositivo</button><button class="secondary" onclick="exportData()">Exportar resumen JSON</button><small>El almacenamiento local depende del navegador/dispositivo.</small></section>
+<section><h2>6 · Datos automáticos de la expedición</h2><div id="expeditionAutoTable" class="note">Calcula la expedición y confirma la intercepción para generar esta tabla.</div><h3>Texto listo para copiar</h3><textarea id="expeditionCopyText" rows="13" readonly placeholder="Los datos automáticos aparecerán aquí..."></textarea><button class="secondary" onclick="copyExpeditionText()">📋 Copiar datos de la expedición</button><p id="expeditionCopyStatus" class="note"></p></section>
+
+</main>
+<script>
+let parsed=[],lastSummary=null;
+function timezoneLabel(){const v=Number(document.getElementById("timezoneOffset").value);return "UTC"+(v>=0?"+":"")+v;}
+function convertTime(t){const m=t.match(/^(\d{2})(\d{2})\/(\d{4})Z$/i);if(!m)return t;const year=Number(lastNHCSystem.year)||new Date().getUTCFullYear(),day=Number(m[1]),month=Number(m[2])-1,hour=Number(m[3].slice(0,2)),minute=Number(m[3].slice(2)),offset=Number(document.getElementById("timezoneOffset").value);const d=new Date(Date.UTC(year,month,day,hour,minute)+offset*3600000);return String(d.getUTCDate()).padStart(2,"0")+"/"+String(d.getUTCMonth()+1).padStart(2,"0")+" "+String(d.getUTCHours()).padStart(2,"0")+":"+String(d.getUTCMinutes()).padStart(2,"0")+" ("+timezoneLabel()+")";}
+function refreshTimezone(){if(document.getElementById("nhcRaw").value.trim())plotNHC();}
+function calculate(){
+ const km=Number(document.getElementById('km').value);if(!(km>0)){alert('Introduzca una distancia válida en kilómetros.');return;}
+ const rawMinutes=km*5; // 5 minutes per kilometer
+ const wholeHours=Math.floor(rawMinutes/60);
+ const initialMinutes=rawMinutes;
+ const tenMin=wholeHours*10;
+ const stageTwo=initialMinutes+tenMin;
+ const threeHours=Math.floor(stageTwo/1440)*180;
+ const total=stageTwo+threeHours;
+ const fmt=m=>`${Math.floor(m/60)} h ${Math.round(m%60)} min`;
+ const dest={lat:document.getElementById('destLat').value,lon:document.getElementById('destLon').value,h:document.getElementById('destHour').value,wind:document.getElementById('destWind').value};
+ lastSummary={distancia_km:km,tiempo_inicial_min:initialMinutes,recargo_10min_por_hora_completa_min:tenMin,tiempo_despues_recargo_10min_min:stageTwo,recargo_3h_por_bloque_24h_min:threeHours,tiempo_total_min:total,tiempo_inicial:fmt(initialMinutes),tiempo_total:fmt(total),salida:{lat:document.getElementById('startLat').value,lon:document.getElementById('startLon').value},intercepcion:dest,track:parsed};
+ document.getElementById('calculation').innerHTML=`<div class="cards"><div class="metric"><span>Distancia</span><strong>${km.toFixed(1)} km</strong></div><div class="metric"><span>Tiempo inicial</span><strong>${fmt(initialMinutes)}</strong></div><div class="metric"><span>Recargo 10 min/h</span><strong>${fmt(tenMin)}</strong></div><div class="metric"><span>Tiempo tras etapa 1</span><strong>${fmt(stageTwo)}</strong></div><div class="metric"><span>Recargo 3 h/24 h</span><strong>${fmt(threeHours)}</strong></div></div><h3>Tiempo total</h3><div class="result">${fmt(total)}</div>`;
+ document.getElementById('summary').innerHTML=`Distancia: ${km} km · Tiempo inicial: ${fmt(initialMinutes)} · Recargos: ${fmt(tenMin+threeHours)} · <b>Tiempo total: ${fmt(total)}</b>`;
+ calculateDeparture(total);
+}
+
+function calculateDeparture(totalMinutes){
+ const out=document.getElementById('departureResult');
+ if(!manualIntercept||!manualIntercept.previous||!manualIntercept.previous.time){out.innerHTML='<p class="note">Confirma el punto de intercepción para calcular automáticamente ambas horas de salida.</p>';return;}
+ const t=manualIntercept.previous.time.match(/^(\d{2})(\d{2})\/(\d{4})Z$/i);if(!t){out.innerHTML='<p class="note">No se pudo leer la fecha y hora de intercepción.</p>';return;}
+ const year=Number(lastNHCSystem.year)||new Date().getUTCFullYear(),day=Number(t[1]),month=Number(t[2])-1,hour=Number(t[3].slice(0,2)),minute=Number(t[3].slice(2));
+ const offset=Number(document.getElementById('timezoneOffset').value),arrival=Date.UTC(year,month,day,hour,minute)+offset*3600000;
+ const fmt2=m=>`${Math.floor(m/60)} h ${Math.round(m%60)} min`;
+ function option(margin){const totalDeparture=totalMinutes+margin*60,departure=arrival-totalDeparture*60000,d=new Date(departure);const date=String(d.getUTCDate()).padStart(2,'0')+'/'+String(d.getUTCMonth()+1).padStart(2,'0')+'/'+d.getUTCFullYear(),clock=String(d.getUTCHours()).padStart(2,'0')+':'+String(d.getUTCMinutes()).padStart(2,'0');return {departure,totalDeparture,html:`<div class="metric"><span>Tiempo total + ${margin} horas</span><strong>${fmt2(totalDeparture)}</strong></div><h3>Hora de salida · Opción ${margin===12?'1':'2'}</h3><div class="result">${clock}</div><p class="note">Fecha: ${date} · ${timezoneLabel()}</p>`};}
+ const o1=option(12),o2=option(6);
+ let thirdHTML='<h3>Opción 3 · Hora real de salida</h3><p class="note">No se calcula: no se cumplen las condiciones o falta el punto 00H.</p>', third=null;
+ const point00=lastNHCPoints.find(p=>p.h===0&&p.time),p00m=point00&&point00.time.match(/^(\d{2})(\d{2})\/(\d{4})Z$/i);
+ if(p00m){const p00utc=Date.UTC(year,Number(p00m[2])-1,Number(p00m[1]),Number(p00m[3].slice(0,2)),Number(p00m[3].slice(2)))+offset*3600000;
+   if(o2.departure>p00utc){
+     if(p00utc<o1.departure){const d=new Date(o1.departure);third=o1.departure+(60-d.getUTCMinutes())*60000+60*60000;}
+     else if(p00utc>=o1.departure&&p00utc<o2.departure){third=p00utc+60*60000;}
+     if(third!==undefined){const dt=new Date(third),date=String(dt.getUTCDate()).padStart(2,'0')+'/'+String(dt.getUTCMonth()+1).padStart(2,'0')+'/'+dt.getUTCFullYear(),clock=String(dt.getUTCHours()).padStart(2,'0')+':'+String(dt.getUTCMinutes()).padStart(2,'0');thirdHTML=`<h3>Opción 3 · Hora real de salida</h3><div class="result">${clock}</div><p class="note">Fecha: ${date} · ${timezoneLabel()}</p><p class="note">Calculada automáticamente según la posición temporal del punto 00H frente a las opciones 1 y 2.</p>`;}
+   }
+ }
+ const v1=third!==null;
+ const inheritedH=manualIntercept.previous.h;
+ const v2=!(inheritedH===-6||inheritedH===0);
+ const nature=(manualIntercept.previous.code||'').toUpperCase(),wind=Number(manualIntercept.previous.wind);
+ let v3=false,reason3='';
+ if(nature==='CE'){reason3='Naturaleza CE (ciclón extratropical): no válida.';}
+ else if(nature==='CT'){
+   if(totalMinutes<=819)v3=true;
+   else if(totalMinutes<=1639)v3=wind>=33;
+   else if(totalMinutes<=2459)v3=wind>=64;
+   else if(totalMinutes<=3279)v3=wind>=83;
+   else if(totalMinutes<=4099)v3=wind>=96;
+   else if(totalMinutes<=4919)v3=wind>=113;
+   else if(totalMinutes<=5739)v3=wind>=137;
+   else v3=false;
+   if(totalMinutes>5739)reason3='Duración superior a 95 h 40 min o más: no válida para CT.';
+   else if(!v3)reason3=`Duración ${fmt2(totalMinutes)} requiere viento mínimo según el intervalo CT.`;
+   else reason3='Cumple los límites CT de duración y viento.';
+ }else if(nature==='CS'){
+   if(totalMinutes<=409)v3=true;
+   else if(totalMinutes<=819)v3=wind>=33;
+   else v3=false;
+   reason3=v3?'Cumple los límites CS de duración y viento.':'Duración o viento fuera de los límites CS.';
+ }else{reason3='Naturaleza del punto no reconocida (CT/CS/CE).';}
+ const valid=v1&&v2&&v3;
+ const badge=(ok,label)=>`<div style="padding:10px;margin:7px 0;border-radius:9px;background:${ok?'#153d2a':'#482327'};color:${ok?'#9bf0b6':'#ffb0b0'};font-weight:700">${ok?'SI ES VALIDA':'NO ES VALIDA'} · ${label}</div>`;
+ const validationHTML=`<section style="border:1px solid ${valid?'#28a65a':'#c74444'};border-radius:12px;padding:14px;margin-top:12px;background:${valid?'#102b20':'#2b171b'}"><h2 style="margin:0 0 10px;color:${valid?'#76e69c':'#ff7777'}">VALIDACIÓN AUTOMÁTICA DE LA RUTA</h2>${badge(v1,'Condición 1 · Opción 3 calculable')}${badge(v2,'Condición 2 · Punto heredado')}${badge(v3,'Condición 3 · Duración, viento y naturaleza')}<p class="note">${reason3}${v2?'':' Intercepción heredada del punto -06H o 00H, por lo tanto esta condición falla.'}</p><div style="padding:14px;border-radius:10px;background:${valid?'#176b38':'#8b2929'};color:white;text-align:center;font-size:24px;font-weight:800;margin-top:12px">${valid?'SI VALIDA':'NO VALIDA'}</div></section>`;
+ document.getElementById('routeValidation').innerHTML=validationHTML;
+ out.innerHTML=`<div class="metric"><span>Hora de intercepción (${timezoneLabel()})</span><strong>${convertTime(manualIntercept.previous.time)}</strong></div><div class="metric"><span>Tiempo total de expedición</span><strong>${fmt2(totalMinutes)}</strong></div><h3>Opción 1 · +12 horas</h3>${o1.html}<hr><h3>Opción 2 · +6 horas</h3>${o2.html}<hr>${thirdHTML}`;
+ updateExpeditionTable({arrival,o1,o2,third,totalMinutes,valid,inheritedH,wind,nature});
+}
+
+
+function dateLabel(ms){if(ms==null)return '—';const d=new Date(ms),months=['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];return `${String(d.getUTCHours()).padStart(2,'0')}:${String(d.getUTCMinutes()).padStart(2,'0')}, ${String(d.getUTCDate()).padStart(2,'0')} ${months[d.getUTCMonth()]}`;}
+function updateExpeditionTable(data){
+ const p00=lastNHCPoints.find(p=>p.h===0&&p.time);const coords=(lat,lon)=>lat!==''&&lon!==''&&lat!=null&&lon!=null?`${Number(lat).toFixed(3)} ${Number(lon).toFixed(3)}`:'—';
+ const start=coords(document.getElementById('startLat').value,document.getElementById('startLon').value),entry=coords(document.getElementById('destLat').value,document.getElementById('destLon').value);
+ const system=`${lastNHCSystem.name||'—'} ${lastNHCSystem.year||''} (${lastNHCSystem.id||'—'})`.trim();
+ const p00date=p00&&p00.time.match(/^(\d{2})(\d{2})\/(\d{4})Z$/i);const p00ms=p00date?Date.UTC(Number(lastNHCSystem.year)||new Date().getUTCFullYear(),Number(p00date[2])-1,Number(p00date[1]),Number(p00date[3].slice(0,2)),Number(p00date[3].slice(2)))+Number(document.getElementById('timezoneOffset').value)*3600000:null;
+ const rows=[['Prox y/o tocó tierra',data.inheritedH===-6||data.inheritedH===0?'SI':'NO'],['Sistema',system],['Hora y fecha actual',p00ms!=null?dateLabel(p00ms):'—'],['Punto de Salida',start],['Punto de Entrada',entry],['Tiempo de viaje',`${Math.floor(data.totalMinutes/60)}h${String(Math.round(data.totalMinutes%60)).padStart(2,'0')}min`],['Fecha y hora de entrada',dateLabel(data.arrival)],['Fecha y hora de salida 12h',dateLabel(data.o1.departure)],['Fecha y hora de salida 06h',dateLabel(data.o2.departure)],['Fecha y hora de salida real',data.third!=null?dateLabel(data.third):'—'],['Categoria de entrada',`${data.wind} KT ${data.nature}`],['Ruta válida',data.valid?'SI VALIDA':'NO VALIDA']];
+ const box=document.getElementById('expeditionAutoTable');box.innerHTML='<table style="width:100%;border-collapse:collapse"><tbody>'+rows.map(r=>`<tr><th style="text-align:left;padding:8px;border:1px solid var(--line);width:46%">${r[0]}</th><td style="padding:8px;border:1px solid var(--line)">${r[1]}</td></tr>`).join('')+'</tbody></table>';
+ document.getElementById('expeditionCopyText').value=rows.map(r=>`${r[0]}: ${r[1]}`).join('\n');
+}
+function copyExpeditionText(){const t=document.getElementById('expeditionCopyText');if(!t.value){alert('Primero calcula y confirma la expedición.');return;}t.select();try{document.execCommand('copy');document.getElementById('expeditionCopyStatus').textContent='Texto copiado.';}catch(e){document.getElementById('expeditionCopyStatus').textContent='Selecciona el texto y cópialo manualmente.';}}
+
+function saveData(){if(!lastSummary){alert('Primero calcula una expedición.');return;}localStorage.setItem('stormCycling',JSON.stringify(lastSummary));alert('Resumen guardado en este dispositivo.');}
+function exportData(){if(!lastSummary){alert('Primero calcula una expedición.');return;}let b=new Blob([JSON.stringify(lastSummary,null,2)],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='storm-cycling-expedicion.json';a.click();URL.revokeObjectURL(a.href);}
+</script><script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script><script>
+let selectedMapPoint=null, mapRef=null, bikeRouteLayer=null, startMarker=null, startAccuracyCircle=null, nhcLayer=null, lastNHCPoints=[], lastNHCSystem={name:"",year:"",id:""}, manualIntercept=null, manualInterceptMarker=null, manualInterceptLine=null;
+function setManualStart(){
+ const lat=Number(document.getElementById('startLat').value),lon=Number(document.getElementById('startLon').value);
+ if(!Number.isFinite(lat)||!Number.isFinite(lon)||lat < -90||lat>90||lon < -180||lon>180){alert('Introduce coordenadas válidas.');return;}
+ showStartOnMap(lat,lon,'Salida manual');document.getElementById('locationStatus').textContent='Punto de salida establecido mediante coordenadas manuales.';autoCalculateRoute();
+}
+function showStartOnMap(lat,lon,label){
+ if(mapRef){if(startMarker)mapRef.removeLayer(startMarker);if(startAccuracyCircle)mapRef.removeLayer(startAccuracyCircle);startMarker=L.marker([lat,lon]).addTo(mapRef).bindPopup(label).openPopup();mapRef.setView([lat,lon],Math.max(mapRef.getZoom(),10));}
+}
+function useLiveLocation(){
+ const status=document.getElementById('locationStatus');
+ if(!navigator.geolocation){status.textContent='Este navegador no admite geolocalización.';return;}
+ status.textContent='Solicitando ubicación GPS directamente a Chrome…';
+ const success=pos=>{
+  const lat=pos.coords.latitude,lon=pos.coords.longitude,accuracy=pos.coords.accuracy;
+  document.getElementById('startLat').value=lat.toFixed(7);document.getElementById('startLon').value=lon.toFixed(7);
+  showStartOnMap(lat,lon,'Mi ubicación GPS');
+  if(mapRef&&accuracy){if(startAccuracyCircle)mapRef.removeLayer(startAccuracyCircle);startAccuracyCircle=L.circle([lat,lon],{radius:accuracy,color:'#45b4e8',fillOpacity:.12,weight:2}).addTo(mapRef);}
+  status.textContent=`GPS listo: ${lat.toFixed(6)}, ${lon.toFixed(6)} · precisión aproximada ${Math.round(accuracy)} m. Punto de salida actualizado.`;autoCalculateRoute();
+ };
+ const failure=err=>{
+  let msg;
+  if(err.code===1)msg='Chrome bloqueó el permiso de ubicación para este archivo. Comprueba permisos de Chrome y, si persiste, esta versión puede necesitar abrirse desde una dirección HTTPS.';
+  else if(err.code===2)msg='El teléfono no pudo determinar la ubicación. Activa ubicación/GPS, comprueba la conexión y vuelve a intentarlo.';
+  else msg='La búsqueda GPS agotó el tiempo. Intenta nuevamente en un lugar abierto; puede tardar.';
+  status.textContent=msg;
+ };
+ try{
+  // Evita el falso bloqueo que puede reportar Permissions API en archivos file://.
+  // La prueba real es solicitar la ubicación directamente.
+  navigator.geolocation.getCurrentPosition(success,failure,{enableHighAccuracy:true,timeout:30000,maximumAge:0});
+ }catch(e){status.textContent='No se pudo iniciar GPS: '+e.message;}
+}
+function roadClass(step){
+ const n=((step.name||'')+' '+(step.ref||'')).toLowerCase();
+ if(!n.trim())return 'Carretera sin nombre (clasificación desconocida)';
+ if(/\b(a-|a\d|n-|n\d|e-|e\d|m-|m\d|highway|motorway|autopista|autovía|expressway)\b/i.test(n))return 'Vía principal probable';
+ return 'Vía secundaria/local o clasificación desconocida';
+}
+
+
+function nhcPointColor(wind,code){
+ code=(code||'').toUpperCase();
+ if(code==='CE')return '#818181';
+ if(code==='CS')return wind<=33?'#98C3FF':'#A7FFB6';
+ if(code==='CT'){
+  if(wind<=33)return '#1010A0';
+  if(wind<=63)return '#00F3FF';
+  if(wind<=82)return '#EECC22';
+  if(wind<=95)return '#FF5020';
+  if(wind<=112)return '#D00D0D';
+  if(wind<=136)return '#E044BB';
+  return '#8C00FF';
+ }
+ return '#808080';
+}
+
+// Contorno de la isla principal de Cuba integrado en el HTML: no necesita Internet.
+// Geometría generalizada de Natural Earth (escala 1:110m); adecuada para
+// identificar cruces aproximados de trayectoria, no para navegación costera precisa.
+const CUBA_MAINLAND_RING = [[-82.26815121125706,23.188610744717707],[-81.40445716014683,23.117271429938782],[-80.6187686835812,23.105980129483],[-79.67952368846025,22.76530324959883],[-79.28148596873208,22.399201565027056],[-78.34743445505649,22.512166246017088],[-77.99329586456028,22.277193508385935],[-77.14642249216105,21.657851467367834],[-76.52382483590856,21.206819566324373],[-76.19462012399319,21.220565497314013],[-75.59822241891267,21.016624457274133],[-75.67106035022806,20.735091254148003],[-74.9338960435845,20.693905137611385],[-74.17802486845126,20.28462779385974],[-74.29664811877726,20.05037852628068],[-74.96159461129294,19.92343537035569],[-75.63468014189459,19.873774318923196],[-76.323656175426,19.95289093676206],[-77.75548092315307,19.855480861891877],[-77.08510840524674,20.413353786698792],[-77.49265458851661,20.673105373613893],[-78.13729224314159,20.739948838783434],[-78.48282670766119,21.02861338956585],[-78.71986650258401,21.598113511638434],[-79.28499996612794,21.5591753199065],[-80.21747534861865,21.827324327069036],[-80.51753455272141,22.03707896574176],[-81.82094336620318,22.19205658618507],[-82.16999182811864,22.387109279870753],[-81.79500179719267,22.636964830001958],[-82.77589799674085,22.688150336187064],[-83.49445878775936,22.16851797127613],[-83.90880042187563,22.154565334557333],[-84.05215084505326,21.910575059491254],[-84.54703019889638,21.801227728761646],[-84.97491105827311,21.89602814380109],[-84.44706214062776,22.204949856041907],[-84.23035702181178,22.565754706303764],[-83.7782399156902,22.788118394455694],[-83.26754757356575,22.983041897060644],[-82.51043616405751,23.078746649665188],[-82.26815121125706,23.188610744717707]];
+async function getCubaMainlandRing(){ return CUBA_MAINLAND_RING; }
+function segmentIntersection(a,b,c,d){
+ const x1=a[0],y1=a[1],x2=b[0],y2=b[1],x3=c[0],y3=c[1],x4=d[0],y4=d[1];
+ const den=(x1-x2)*(y3-y4)-(y1-y2)*(x3-x4);
+ if(Math.abs(den)<1e-12)return null;
+ const t=((x1-x3)*(y3-y4)-(y1-y3)*(x3-x4))/den;
+ const u=-((x1-x2)*(y1-y3)-(y1-y2)*(x1-x3))/den;
+ if(t>=-1e-9&&t<=1+1e-9&&u>=-1e-9&&u<=1+1e-9)return {t:Math.max(0,Math.min(1,t)),lat:y1+t*(y2-y1),lon:x1+t*(x2-x1)};
+ return null;
+}
+function findFirstCubaCoastCrossing(points,ring){
+ for(let i=0;i<points.length-1;i++){
+  const a=[points[i].lon,points[i].lat],b=[points[i+1].lon,points[i+1].lat],hits=[];
+  for(let j=0;j<ring.length-1;j++){
+   const hit=segmentIntersection(a,b,ring[j],ring[j+1]);if(hit)hits.push(hit);
+  }
+  if(hits.length){hits.sort((x,y)=>x.t-y.t);const hit=hits[0];return {...hit,previous:points[i],next:points[i+1]};}
+ }
+ return null;
+}
+
+async function plotNHC(){
+ if(manualInterceptMarker&&mapRef)mapRef.removeLayer(manualInterceptMarker);if(manualInterceptLine&&mapRef)mapRef.removeLayer(manualInterceptLine);manualInterceptMarker=null;manualInterceptLine=null;manualIntercept=null;selectedMapPoint=null;
+ const raw=document.getElementById('nhcRaw').value.trim(),out=document.getElementById('nhcResult');
+ if(!raw){out.textContent='Pega primero los datos del aviso NHC.';return;}
+ const lines=raw.split(/\r?\n/).map(x=>x.trim()).filter(Boolean),metaLine=lines.shift(),metaParts=metaLine.split(',').map(x=>x.trim());
+ let system={name:'',year:'',id:''};
+ if(metaParts.length===3 && !/^[-+]?\d+H\b/i.test(metaParts[0])) system={name:metaParts[0],year:metaParts[1],id:metaParts[2]};
+ else lines.unshift(metaLine);
+ const pts=[],errors=[];
+ lines.forEach((line,i)=>{
+  const m=line.match(/^(-?\d+)H\s+(\d{4}\/\d{4}Z)\s+(\d+(?:\.\d+)?)\s*([NS])\s+(\d+(?:\.\d+)?)\s*([EW])\s+(\d+)\s*KT(?:\s+(CT|CS|CE))?\s*$/i);
+  if(!m){errors.push(i+1);return;}
+  const h=Number(m[1]),lat=Number(m[3])*(m[4].toUpperCase()==='S'?-1:1),lon=Number(m[5])*(m[6].toUpperCase()==='W'?-1:1),wind=Number(m[7]),code=(m[8]||'').toUpperCase(),nature=code==='CT'?'Ciclón tropical':code==='CS'?'Ciclón subtropical':code==='CE'?'Ciclón extratropical':'Naturaleza no indicada';
+  pts.push({h,time:m[2],lat,lon,wind,code,nature});
+ });
+ if(!pts.length){out.textContent='No se reconocieron líneas. Comprueba el formato. '+(errors.length?' Líneas inválidas: '+errors.join(', '):'');return;}
+ pts.sort((a,b)=>a.h-b.h);
+ // Completar pronósticos faltantes cada 12 horas (12H a 120H), interpolando entre puntos conocidos.
+ const forecastHours=[12,24,36,48,60,72,84,96,108,120];
+ const existingForecast=pts.filter(p=>p.h>0).sort((a,b)=>a.h-b.h);
+ function timeMinutes(t){const m=t.match(/^(\d{2})(\d{2})\/(\d{4})Z$/i);if(!m)return null;const y=Number(system.year)||new Date().getUTCFullYear();return Date.UTC(y,Number(m[2])-1,Number(m[1]),Number(m[3].slice(0,2)),Number(m[3].slice(2)))/60000;}
+ function formatTime(min){const d=new Date(min*60000);return String(d.getUTCDate()).padStart(2,'0')+String(d.getUTCMonth()+1).padStart(2,'0')+'/'+String(d.getUTCHours()).padStart(2,'0')+String(d.getUTCMinutes()).padStart(2,'0')+'Z';}
+ forecastHours.forEach(target=>{
+  if(pts.some(p=>p.h===target))return;
+  const left=existingForecast.filter(p=>p.h<target).pop(),right=existingForecast.find(p=>p.h>target);
+  if(!left||!right)return; // no extrapolation beyond supplied data
+  const f=(target-left.h)/(right.h-left.h),t1=timeMinutes(left.time),t2=timeMinutes(right.time);
+  let time=target+'H';if(t1!==null&&t2!==null){let delta=t2-t1;time=formatTime(t1+delta*f);}
+  const code=left.code,nature=left.nature;
+  pts.push({h:target,time,lat:left.lat+(right.lat-left.lat)*f,lon:left.lon+(right.lon-left.lon)*f,wind:Math.round((left.wind+(right.wind-left.wind)*f)/5)*5,code,nature,interpolated:true});
+ });
+ pts.sort((a,b)=>a.h-b.h);
+ // La intercepción se introduce manualmente desde el mapa.
+ const plotPts=pts.slice();
+ if(mapRef){
+  if(nhcLayer)mapRef.removeLayer(nhcLayer);nhcLayer=L.layerGroup().addTo(mapRef);
+  const coords=[];
+  plotPts.forEach(p=>{coords.push([p.lat,p.lon]);const color=nhcPointColor(p.wind,p.code);let marker;
+    // Formas con tamaño fijo en píxeles, igual que circleMarker, para que no cambien desproporcionadamente al hacer zoom.
+  if(p.h===-6){const svg=`<svg width="16" height="16" viewBox="0 0 16 16"><polygon points="8,1 15,14 1,14" fill="${color}" stroke="${color}" stroke-width="1.5"/></svg>`;marker=L.marker([p.lat,p.lon],{icon:L.divIcon({html:svg,className:'nhc-shape-icon',iconSize:[16,16],iconAnchor:[8,8]})}).addTo(nhcLayer);}
+  else if(p.h===0){const svg=`<svg width="16" height="16" viewBox="0 0 16 16"><rect x="1" y="1" width="14" height="14" fill="${color}" stroke="${color}" stroke-width="1.5"/></svg>`;marker=L.marker([p.lat,p.lon],{icon:L.divIcon({html:svg,className:'nhc-shape-icon',iconSize:[16,16],iconAnchor:[8,8]})}).addTo(nhcLayer);}
+  else marker=L.circleMarker([p.lat,p.lon],{radius:8,color,fillColor:color,fillOpacity:1,opacity:1,weight:2}).addTo(nhcLayer);
+  const popupTitle=`<b>${p.h>=0?'+':''}${p.h}H · ${convertTime(p.time)}</b>`;
+  marker.bindPopup(`${system.name?'<b>'+system.name+'</b> · '+system.year+' · '+system.id+'<br>':''}${popupTitle}<br>${p.lat.toFixed(4)}°, ${p.lon.toFixed(4)}°<br>Viento: ${p.wind} kt<br>Naturaleza: ${p.nature}<br>Color: ${color}`);
+  marker.bindTooltip(`${p.h>=0?'+':''}${p.h}H · ${p.wind} kt · ${p.code||'?'}`);
+ });
+ L.polyline(coords,{color:'#d946ef',weight:4,dashArray:'8 6',opacity:.95}).addTo(nhcLayer);
+  mapRef.fitBounds(L.latLngBounds(coords),{padding:[25,25]});
+ }
+ const current=pts.find(p=>p.h===0);
+ const tableRows=plotPts.map(p=>{
+  const latAbs=Math.abs(p.lat).toFixed(2),lonAbs=Math.abs(p.lon).toFixed(2);
+  const latText=latAbs+'°'+(p.lat<0?'S':'N'),lonText=lonAbs+'°'+(p.lon<0?'W':'E');
+  const source=p.interpolated?'<b style="color:#ffbf57">Calculado</b>':'Original';
+  const hourLabel=(p.h>0?'+':'')+p.h+'H';
+  return `<tr><td><b>${hourLabel}</b></td><td>${convertTime(p.time)}</td><td>${latText}</td><td>${lonText}</td><td>${p.wind} kt</td><td>${p.code||'—'}</td><td>${source}</td></tr>`;
+ }).join('');
+ const interpolatedCount=pts.filter(p=>p.interpolated).length;
+ lastNHCPoints=pts.slice(); lastNHCSystem={...system};
+ const coastText='<br>La intercepción se selecciona manualmente en el mapa.';
+ out.innerHTML=`<b>${system.name?system.name+' · '+system.year+' · '+system.id+'<br>':''}${plotPts.length} puntos procesados.</b> ${!mapRef?'<br><span class="warning">Modo sin conexión: se calculó la intercepción y se generó la tabla. El mapa y sus marcadores no están disponibles sin conexión.</span>': 'Trayectoria dibujada en el mapa.'} ${current?'Punto 00H (aviso actual): '+current.lat.toFixed(2)+'°, '+current.lon.toFixed(2)+'° · '+current.wind+' kt · '+current.nature+'.':''} ${errors.length?'<span class="warning">Líneas no reconocidas: '+errors.join(', ')+'</span>':''}<br>La tabla incluye ${interpolatedCount} punto(s) calculado(s) automáticamente.${coastText}<h3>Tabla ordenada de la trayectoria NHC</h3><div style="overflow-x:auto;width:100%"><table style="min-width:650px;width:100%;border-collapse:collapse;font-size:12px"><thead><tr><th>Pronóstico</th><th>Fecha/hora ${timezoneLabel()}</th><th>Latitud</th><th>Longitud</th><th>Viento</th><th>Naturaleza</th><th>Origen</th></tr></thead><tbody>${tableRows}</tbody></table></div><br>Los puntos y la línea morada representan la trayectoria central introducida manualmente; no son una zona de incertidumbre ni una observación automática.`;
+ const select=document.getElementById('interceptPreviousPoint');
+ select.innerHTML='<option value="">Selecciona el punto anterior a la intercepción</option>'+pts.filter(p=>p.h>=0).map(p=>`<option value="${p.h}">${p.h===0?'00H':'+'+p.h+'H'} · ${convertTime(p.time)} · ${p.wind} kt · ${p.nature}</option>`).join('');
+ document.getElementById('manualInterceptStatus').textContent='Trayectoria lista. Selecciona el punto anterior y toca el lugar exacto del cruce en el mapa.';document.getElementById('mapCoords').textContent='Toca el lugar de la intercepción en el mapa para seleccionar sus coordenadas.';
+ manualIntercept=null;
+}
+function saveManualIntercept(){
+ const status=document.getElementById('manualInterceptStatus'),hValue=document.getElementById('interceptPreviousPoint').value;
+ if(!lastNHCPoints.length){status.textContent='Primero dibuja la trayectoria NHC.';return;}
+ if(!hValue){status.textContent='Selecciona el punto de trayectoria anterior a la intercepción.';return;}
+ if(!selectedMapPoint){status.textContent='Toca primero el lugar exacto de la intercepción en el mapa.';return;}
+ const previous=lastNHCPoints.find(p=>p.h===Number(hValue));
+ if(!previous){status.textContent='No se encontró el punto seleccionado. Vuelve a dibujar la trayectoria.';return;}
+ manualIntercept={lat:selectedMapPoint.lat,lon:selectedMapPoint.lng,previous:{...previous}};
+ document.getElementById('destLat').value=manualIntercept.lat.toFixed(6);document.getElementById('destLon').value=manualIntercept.lon.toFixed(6);document.getElementById('destHour').value=previous.h;document.getElementById('destWind').value=previous.wind;
+ if(mapRef){
+  if(manualInterceptMarker)mapRef.removeLayer(manualInterceptMarker);if(manualInterceptLine)mapRef.removeLayer(manualInterceptLine);
+  const svg='<svg width="22" height="22" viewBox="0 0 22 22"><polygon points="11,1 21,11 11,21 1,11" fill="#ff8c32" stroke="#ffffff" stroke-width="1.5"/></svg>';
+  manualInterceptMarker=L.marker([manualIntercept.lat,manualIntercept.lon],{icon:L.divIcon({html:svg,className:'nhc-shape-icon',iconSize:[22,22],iconAnchor:[11,11]})}).addTo(mapRef);
+  manualInterceptMarker.bindPopup(`<b>INTERCEPCIÓN MANUAL</b><br>${manualIntercept.lat.toFixed(4)}°, ${manualIntercept.lon.toFixed(4)}°<br>Datos heredados de ${previous.h===0?'00H':'+'+previous.h+'H'} · ${convertTime(previous.time)}<br>Viento: ${previous.wind} kt<br>Naturaleza: ${previous.nature}`);manualInterceptMarker.bindTooltip('Intercepción manual');
+  manualInterceptLine=L.polyline([[previous.lat,previous.lon],[manualIntercept.lat,manualIntercept.lon]],{color:'#ff8c32',weight:4,dashArray:'5 5'}).addTo(mapRef);
+ }
+ const tbody=document.querySelector('#nhcResult table tbody');
+ if(tbody){
+  const rows=lastNHCPoints.map(p=>{const la=Math.abs(p.lat).toFixed(2)+'°'+(p.lat<0?'S':'N'),lo=Math.abs(p.lon).toFixed(2)+'°'+(p.lon<0?'W':'E'),src=p.interpolated?'<b style="color:#ffbf57">Calculado</b>':'Original';return `<tr><td><b>${p.h>0?'+'+p.h:p.h}H</b></td><td>${convertTime(p.time)}</td><td>${la}</td><td>${lo}</td><td>${p.wind} kt</td><td>${p.code||'—'}</td><td>${src}</td></tr>`;});
+  const la=Math.abs(manualIntercept.lat).toFixed(4)+'°'+(manualIntercept.lat<0?'S':'N'),lo=Math.abs(manualIntercept.lon).toFixed(4)+'°'+(manualIntercept.lon<0?'W':'E');
+  const row=`<tr style="background:#3a2b20"><td><b style="color:#ff8c32">Intercepción manual<br>(después de ${previous.h===0?'00H':'+'+previous.h+'H'})</b></td><td>${convertTime(previous.time)}</td><td>${la}</td><td>${lo}</td><td>${previous.wind} kt</td><td>${previous.code||'—'}</td><td><b style="color:#ff8c32">Seleccionada en mapa</b></td></tr>`;
+  rows.splice(lastNHCPoints.findIndex(p=>p.h===previous.h)+1,0,row);tbody.innerHTML=rows.join('');
+ }
+ const summary=`Intercepción manual: ${manualIntercept.lat.toFixed(4)}°, ${manualIntercept.lon.toFixed(4)}°. Datos heredados de ${previous.h===0?'00H':'+'+previous.h+'H'} (${convertTime(previous.time)}, ${previous.wind} kt, ${previous.nature}).`;
+ const note=document.getElementById('nhcResult'),old=note.querySelector('.manual-intercept-summary');if(old)old.remove();const div=document.createElement('div');div.className='manual-intercept-summary';div.style.cssText='margin:10px 0;padding:10px;border:1px solid #ff8c32;border-radius:8px;color:#ffbf57';div.textContent=summary;note.prepend(div);
+ status.textContent='Intercepción guardada. El marcador naranja indica el cruce y la tabla incluye sus coordenadas con los datos del punto anterior.';autoCalculateRoute();
+}
+function clearAllAppData(){
+ if(!confirm('¿Deseas limpiar todos los datos de Storm Cycling? Se borrarán los campos, trayectoria, intercepción, ruta y resultados.'))return;
+ const ids=['startLat','startLon','nhcRaw','destLat','destLon','destHour','destWind','km','copySummary'];
+ ids.forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
+ const tz=document.getElementById('timezoneOffset');if(tz)tz.value='0';
+ const outputIds=['calculation','departureResult','routeValidation','expeditionTable','summary','routeDetails','copyStatus'];
+ outputIds.forEach(id=>{const el=document.getElementById(id);if(el)el.innerHTML='';});
+ const status=document.getElementById('locationStatus');if(status)status.textContent='Datos de salida borrados.';
+ const rs=document.getElementById('routeStatus');if(rs)rs.textContent='Define las coordenadas de salida e intercepción y pulsa el botón.';
+ const mc=document.getElementById('mapCoords');if(mc)mc.textContent='Toca el lugar de la intercepción en el mapa para seleccionar sus coordenadas.';
+ const mis=document.getElementById('manualInterceptStatus');if(mis)mis.textContent='Primero dibuja la trayectoria, selecciona el punto anterior y toca la costa en el mapa.';
+ if(typeof clearNHC==='function')clearNHC();
+ if(typeof parsed!=='undefined')parsed=[];lastSummary=null;selectedMapPoint=null;manualIntercept=null;lastNHCPoints=[];lastNHCSystem={name:'',year:'',id:''};
+ if(mapRef){mapRef.eachLayer(layer=>{if(!layer._url)mapRef.removeLayer(layer);});mapRef.setView([21.5,-79.5],6);}
+ bikeRouteLayer=null;startMarker=null;startAccuracyCircle=null;nhcLayer=null;manualInterceptMarker=null;manualInterceptLine=null;
+ if(typeof localStorage!=='undefined')localStorage.removeItem('stormCycling');
+}
+function clearNHC(){if(nhcLayer&&mapRef)mapRef.removeLayer(nhcLayer);if(manualInterceptMarker&&mapRef)mapRef.removeLayer(manualInterceptMarker);if(manualInterceptLine&&mapRef)mapRef.removeLayer(manualInterceptLine);nhcLayer=null;manualInterceptMarker=null;manualInterceptLine=null;manualIntercept=null;lastNHCPoints=[];document.getElementById('interceptPreviousPoint').innerHTML='<option value="">Primero dibuja la trayectoria NHC</option>';document.getElementById('nhcResult').textContent='Trayectoria NHC borrada del mapa.';document.getElementById('manualInterceptStatus').textContent='Primero dibuja la trayectoria, selecciona el punto anterior y toca la costa en el mapa.';}
+
+let autoRouteInProgress=false,autoRoutePending=false;
+function autoCalculateRoute(){
+ const ids=['startLat','startLon','destLat','destLon'];
+ const values=ids.map(id=>document.getElementById(id).value.trim());
+ if(values.some(v=>v===''))return;
+ const nums=values.map(Number);
+ if(!nums.every(Number.isFinite)||nums[0]<-90||nums[0]>90||nums[2]<-90||nums[2]>90||nums[1]<-180||nums[1]>180||nums[3]<-180||nums[3]>180)return;
+ if(autoRouteInProgress){autoRoutePending=true;return;}
+ autoRouteInProgress=true;
+ routeBike().finally(()=>{autoRouteInProgress=false;if(autoRoutePending){autoRoutePending=false;autoCalculateRoute();}});
+}
+async function routeBike(){
+ const aLat=Number(document.getElementById('startLat').value),aLon=Number(document.getElementById('startLon').value),bLat=Number(document.getElementById('destLat').value),bLon=Number(document.getElementById('destLon').value);
+ if(![aLat,aLon,bLat,bLon].every(Number.isFinite)){alert('Completa las coordenadas de salida e intercepción.');return;}
+ const status=document.getElementById('routeStatus');status.textContent='Calculando ruta…';
+ try{
+  const url=`https://routing.openstreetmap.de/routed-bike/route/v1/driving/${aLon},${aLat};${bLon},${bLat}?overview=full&geometries=geojson&steps=true`;
+  const response=await fetch(url);if(!response.ok)throw new Error('HTTP '+response.status);const data=await response.json();
+  if(data.code!=='Ok'||!data.routes||!data.routes.length)throw new Error(data.message||'No se encontró ruta');
+  const r=data.routes[0],km=r.distance/1000;document.getElementById('km').value=km.toFixed(2);
+  const steps=(r.legs||[]).flatMap(leg=>leg.steps||[]).filter(st=>st.distance>0);
+  const groups={};let mainKm=0,otherKm=0;
+  steps.forEach(st=>{const cls=roadClass(st),d=st.distance/1000;groups[cls]=(groups[cls]||0)+d;if(cls==='Vía principal probable')mainKm+=d;else otherKm+=d;});
+  const roadList=steps.map(st=>{const d=(st.distance/1000).toFixed(2),nm=st.name||st.ref||'Carretera sin nombre';return `<li><b>${nm}</b> — ${d} km <small>(${roadClass(st)})</small></li>`;}).join('');
+  const breakdown=Object.entries(groups).map(([k,v])=>`<li>${k}: <b>${v.toFixed(2)} km</b></li>`).join('');
+  document.getElementById('routeDetails').innerHTML=`<h3>Desglose de ruta</h3><p>Vía principal probable: <b>${mainKm.toFixed(2)} km</b> · Otras vías/clasificación incierta: <b>${otherKm.toFixed(2)} km</b></p><ul>${breakdown}</ul><details><summary>Ver tramos y carreteras</summary><ol>${roadList}</ol></details><small>Clasificación aproximada a partir de nombres/referencias devueltos por el servicio; no es una verificación oficial de categoría vial ni de permiso ciclista.</small>`;
+  if(mapRef){if(bikeRouteLayer)mapRef.removeLayer(bikeRouteLayer);bikeRouteLayer=L.geoJSON(r.geometry,{style:{color:'#ff8c32',weight:5,opacity:.9}}).addTo(mapRef);mapRef.fitBounds(bikeRouteLayer.getBounds(),{padding:[20,20]});}
+  calculate();status.innerHTML=`<b>Ruta calculada automáticamente:</b> ${km.toFixed(2)} km · ${(r.duration/3600).toFixed(1)} h estimadas por el servicio. Debajo aparece el tiempo calculado por Storm Cycling.`;
+ }catch(e){document.getElementById('routeDetails').innerHTML='';status.textContent='No se pudo calcular la ruta. Comprueba internet e inténtalo de nuevo. '+e.message+' Si el servidor no está disponible, puedes introducir los kilómetros manualmente.';}
+}
+if(typeof L!=='undefined'){
+
+ const map=L.map('cubaMap').setView([21.5,-79.5],6);mapRef=map;
+ L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'}).addTo(map);
+ let selectedMarker;
+ map.on('click',e=>{selectedMapPoint=e.latlng;document.getElementById('mapCoords').textContent='Punto seleccionado para intercepción: '+e.latlng.lat.toFixed(6)+', '+e.latlng.lng.toFixed(6);if(selectedMarker)map.removeLayer(selectedMarker);selectedMarker=L.marker(e.latlng).addTo(map);});
+ window.useMapPoint=function(type){if(!selectedMapPoint){alert('Toca primero un punto en el mapa.');return;}if(type==='dest'){document.getElementById('destLat').value=selectedMapPoint.lat.toFixed(6);document.getElementById('destLon').value=selectedMapPoint.lng.toFixed(6);}else{document.getElementById('startLat').value=selectedMapPoint.lat.toFixed(6);document.getElementById('startLon').value=selectedMapPoint.lng.toFixed(6);showStartOnMap(selectedMapPoint.lat,selectedMapPoint.lng,'Salida seleccionada en mapa');document.getElementById('locationStatus').textContent='Punto de salida seleccionado en el mapa.';autoCalculateRoute();}alert('Coordenadas copiadas al formulario.');};
+}
+</script></body></html>
