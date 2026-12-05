@@ -49,7 +49,9 @@ table{width:100%;border-collapse:collapse;font-size:13px}th,td{border-bottom:1px
 </section>
 <section><h2>4 · Ruta en bicicleta</h2><p class="note">Calcula una ruta por carreteras y caminos ciclables usando un servicio de rutas OpenStreetMap. Requiere internet; disponibilidad del servidor puede variar.</p>
 <button onclick="routeBike()">🚲 Calcular ruta ciclista automáticamente</button><div id="routeStatus" class="note">Define las coordenadas de salida e intercepción y pulsa el botón.</div><div id="routeDetails" class="note"></div>
-<div class="grid"><div><label>Distancia de ruta (km)</label><input id="km" type="number" step="any" placeholder="Kilómetros"></div></div>
+<div class="grid"><div><label>Distancia de ruta (km)</label><input id="km" type="number" step="any" placeholder="Kilómetros" onchange="calculateIfReady()"></div></div>
+<div class="grid"><div><label for="travelSpeed">Velocidad de desplazamiento</label><input id="travelSpeed" type="number" min="0.01" step="any" value="5" oninput="calculateIfReady()"></div><div><label for="speedUnit">Unidad de velocidad</label><select id="speedUnit" onchange="changeSpeedUnit()" style="width:100%;background:#081523;border:1px solid var(--line);border-radius:10px;color:var(--txt);padding:11px;font:inherit"><option value="min_km">min/km</option><option value="km_h">km/h</option></select></div></div>
+<p class="note">La velocidad elegida determina el tiempo inicial de recorrido. El valor predeterminado conserva el cálculo anterior: 5 min/km (equivalente a 12 km/h). Los recargos y las demás reglas no cambian.</p>
 <button onclick="calculate()">Calcular tiempo de expedición</button>
 <div id="calculation"></div>
 <div style="margin-top:15px"><h3>Horas de salida automáticas</h3><p class="note">Se calculan simultáneamente las opciones 1 y 2 (rangos) y la opción 3 (hora real), cuando se cumplen sus condiciones.</p><div id="departureResult"></div><div id="routeValidation" style="margin-top:16px"></div></div>
@@ -63,9 +65,23 @@ let parsed=[],lastSummary=null;
 function timezoneLabel(){const v=Number(document.getElementById("timezoneOffset").value);return "UTC"+(v>=0?"+":"")+v;}
 function convertTime(t){const m=t.match(/^(\d{2})(\d{2})\/(\d{4})Z$/i);if(!m)return t;const year=Number(lastNHCSystem.year)||new Date().getUTCFullYear(),day=Number(m[1]),month=Number(m[2])-1,hour=Number(m[3].slice(0,2)),minute=Number(m[3].slice(2)),offset=Number(document.getElementById("timezoneOffset").value);const d=new Date(Date.UTC(year,month,day,hour,minute)+offset*3600000);return String(d.getUTCDate()).padStart(2,"0")+"/"+String(d.getUTCMonth()+1).padStart(2,"0")+" "+String(d.getUTCHours()).padStart(2,"0")+":"+String(d.getUTCMinutes()).padStart(2,"0")+" ("+timezoneLabel()+")";}
 function refreshTimezone(){if(document.getElementById("nhcRaw").value.trim())plotNHC();}
+function getPaceMinutesPerKm(){
+ const value=Number(document.getElementById('travelSpeed').value),unit=document.getElementById('speedUnit').value;
+ if(!(value>0)||!Number.isFinite(value))return NaN;
+ return unit==='km_h'?60/value:value;
+}
+function calculateIfReady(){const km=Number(document.getElementById('km').value);if(km>0&&Number.isFinite(getPaceMinutesPerKm()))calculate();}
+function changeSpeedUnit(){
+ const input=document.getElementById('travelSpeed'),unit=document.getElementById('speedUnit'),value=Number(input.value);
+ if(value>0&&Number.isFinite(value)){input.value=(unit.value==='km_h'?60/value:60/value).toFixed(2).replace(/\.?0+$/,'');}
+ calculateIfReady();
+}
 function calculate(){
  const km=Number(document.getElementById('km').value);if(!(km>0)){alert('Introduzca una distancia válida en kilómetros.');return;}
- const rawMinutes=km*5; // 5 minutes per kilometer
+ const paceMinutesPerKm=getPaceMinutesPerKm();if(!(paceMinutesPerKm>0)||!Number.isFinite(paceMinutesPerKm)){alert('Introduzca una velocidad válida mayor que cero.');return;}
+ const speedValue=Number(document.getElementById('travelSpeed').value),speedUnit=document.getElementById('speedUnit').value;
+ const speedLabel=speedUnit==='km_h'?`${speedValue} km/h`:`${speedValue} min/km`;
+ const rawMinutes=km*paceMinutesPerKm; // distancia × ritmo elegido
  const wholeHours=Math.floor(rawMinutes/60);
  const initialMinutes=rawMinutes;
  const tenMin=wholeHours*10;
@@ -74,9 +90,9 @@ function calculate(){
  const total=stageTwo+threeHours;
  const fmt=m=>`${Math.floor(m/60)} h ${Math.round(m%60)} min`;
  const dest={lat:document.getElementById('destLat').value,lon:document.getElementById('destLon').value,h:document.getElementById('destHour').value,wind:document.getElementById('destWind').value};
- lastSummary={distancia_km:km,tiempo_inicial_min:initialMinutes,recargo_10min_por_hora_completa_min:tenMin,tiempo_despues_recargo_10min_min:stageTwo,recargo_3h_por_bloque_24h_min:threeHours,tiempo_total_min:total,tiempo_inicial:fmt(initialMinutes),tiempo_total:fmt(total),salida:{lat:document.getElementById('startLat').value,lon:document.getElementById('startLon').value},intercepcion:dest,track:parsed};
- document.getElementById('calculation').innerHTML=`<div class="cards"><div class="metric"><span>Distancia</span><strong>${km.toFixed(1)} km</strong></div><div class="metric"><span>Tiempo inicial</span><strong>${fmt(initialMinutes)}</strong></div><div class="metric"><span>Recargo 10 min/h</span><strong>${fmt(tenMin)}</strong></div><div class="metric"><span>Tiempo tras etapa 1</span><strong>${fmt(stageTwo)}</strong></div><div class="metric"><span>Recargo 3 h/24 h</span><strong>${fmt(threeHours)}</strong></div></div><h3>Tiempo total</h3><div class="result">${fmt(total)}</div>`;
- document.getElementById('summary').innerHTML=`Distancia: ${km} km · Tiempo inicial: ${fmt(initialMinutes)} · Recargos: ${fmt(tenMin+threeHours)} · <b>Tiempo total: ${fmt(total)}</b>`;
+ lastSummary={distancia_km:km,velocidad: speedValue,unidad_velocidad:speedUnit,ritmo_min_km:paceMinutesPerKm,velocidad_kmh:60/paceMinutesPerKm,tiempo_inicial_min:initialMinutes,recargo_10min_por_hora_completa_min:tenMin,tiempo_despues_recargo_10min_min:stageTwo,recargo_3h_por_bloque_24h_min:threeHours,tiempo_total_min:total,tiempo_inicial:fmt(initialMinutes),tiempo_total:fmt(total),salida:{lat:document.getElementById('startLat').value,lon:document.getElementById('startLon').value},intercepcion:dest,track:parsed};
+ document.getElementById('calculation').innerHTML=`<div class="cards"><div class="metric"><span>Distancia</span><strong>${km.toFixed(1)} km</strong></div><div class="metric"><span>Velocidad elegida</span><strong>${speedLabel}</strong></div><div class="metric"><span>Tiempo inicial</span><strong>${fmt(initialMinutes)}</strong></div><div class="metric"><span>Recargo 10 min/h</span><strong>${fmt(tenMin)}</strong></div><div class="metric"><span>Tiempo tras etapa 1</span><strong>${fmt(stageTwo)}</strong></div><div class="metric"><span>Recargo 3 h/24 h</span><strong>${fmt(threeHours)}</strong></div></div><h3>Tiempo total</h3><div class="result">${fmt(total)}</div>`;
+ document.getElementById('summary').innerHTML=`Distancia: ${km} km · Velocidad: ${speedLabel} · Tiempo inicial: ${fmt(initialMinutes)} · Recargos: ${fmt(tenMin+threeHours)} · <b>Tiempo total: ${fmt(total)}</b>`;
  calculateDeparture(total);
 }
 
@@ -325,6 +341,7 @@ function clearAllAppData(){
  if(!confirm('¿Deseas limpiar todos los datos de Storm Cycling? Se borrarán los campos, trayectoria, intercepción, ruta y resultados.'))return;
  const ids=['startLat','startLon','nhcRaw','destLat','destLon','destHour','destWind','km','copySummary'];
  ids.forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
+ const speedInput=document.getElementById('travelSpeed');if(speedInput)speedInput.value='5';const speedUnit=document.getElementById('speedUnit');if(speedUnit)speedUnit.value='min_km';
  const tz=document.getElementById('timezoneOffset');if(tz)tz.value='0';
  const outputIds=['calculation','departureResult','routeValidation','expeditionTable','summary','routeDetails','copyStatus'];
  outputIds.forEach(id=>{const el=document.getElementById(id);if(el)el.innerHTML='';});

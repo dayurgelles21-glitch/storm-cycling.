@@ -9,3 +9,5 @@ Contenido listo para publicar en GitHub Pages.
 
 index.html es la aplicación web y storm-cycling.html es la descarga HTML independiente.
 La instalación PWA requiere HTTPS. El shell de la app puede quedar almacenado, pero el mapa y los recursos de Leaflet/tiles externos pueden necesitar conexión a Internet.
+
+Nueva función: velocidad de cálculo configurable en min/km o km/h. El valor inicial conserva 5 min/km (12 km/h); los recargos y reglas de expedición se mantienen.
