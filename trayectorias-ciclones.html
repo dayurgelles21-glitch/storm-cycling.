@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Trayectorias de Ciclones</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:Arial,sans-serif;background:#f3f5f7;color:#17212b}
+header{padding:12px 14px;background:#123b58;color:white}header h1{margin:0;font-size:19px}header p{margin:5px 0 0;font-size:13px}
+#map{height:48vh;min-height:300px;width:100%;background:#ddd}
+section{padding:12px;background:white;margin-bottom:8px}
+h2{font-size:16px;margin:0 0 8px}textarea{width:100%;min-height:110px;padding:10px;border:1px solid #bdcbd3;border-radius:8px;font:14px monospace;resize:vertical}
+.controls{display:flex;flex-wrap:wrap;gap:8px;padding:10px;background:white}
+button{border:0;border-radius:9px;padding:11px 14px;font-size:14px;font-weight:bold;background:#176b91;color:white}
+button.secondary{background:#e4edf2;color:#17384b}button.danger{background:#b93838;color:white}
+.info{padding:10px 14px;font-size:13px;background:#e9f4f8}
+.tablewrap{overflow:auto;max-height:35vh;background:white}table{border-collapse:collapse;width:100%;font-size:13px}th,td{padding:8px;border-bottom:1px solid #e3e6e8;text-align:left;white-space:nowrap}th{position:sticky;top:0;background:#f2f5f7}
+.small{font-size:12px;color:#52616b;margin-top:6px}.error{color:#a82e2e;font-size:13px;margin-top:8px}
+</style>
+<style>.storm-shape-icon{background:transparent;border:0;display:flex;align-items:center;justify-content:center}</style>
+</head>
+<body>
+<header><h1>Trayectorias de Ciclones</h1><p>Introduzca uno o varios registros, uno por línea</p></header>
+<div id="map"></div>
+<section>
+<h2>Datos de la trayectoria</h2>
+<textarea id="data" placeholder="20250319 0600, 13.4S, 95.9E, 45, 995, T&#10;20250319 1200, 14.0S, 96.5E, 50, 990, T"></textarea>
+<div class="small">Formato: AAAAMMDD HHMM, latitud, longitud, viento (KT), presión (MB), tipo (T/S/E). Ejemplo de latitud: 13.4S o 13.4N.</div>
+<div class="controls" style="padding-left:0;padding-right:0">
+<label for="interpStep" style="align-self:center;font-size:14px;font-weight:bold">Interpolación:</label><select id="interpStep" style="padding:9px;border-radius:8px;border:1px solid #bdcbd3;font-size:14px"><option value="180">Cada 3 horas</option><option value="60">Cada 1 hora</option><option value="30">Cada 30 minutos</option><option value="10">Cada 10 minutos</option><option value="5">Cada 5 minutos</option><option value="1" selected> cada 1 minuto</option></select><button id="process">Procesar y dibujar</button><button id="undo" class="secondary">↶ Deshacer punto</button><button id="fit" class="secondary">Ver trayectoria</button><button id="clear" class="danger">Limpiar</button>
+</div><div id="errors" class="error"></div>
+</section>
+<div class="info" id="status">Puntos colocados: 0 · Puede pegar varias líneas a la vez.</div>
+<div class="tablewrap"><table><thead><tr><th>#</th><th>Sistema</th><th>Fecha UTC</th><th>Lat.</th><th>Lon.</th><th>Viento (KT)</th><th>Presión (MB)</th><th>Tipo</th></tr></thead><tbody id="rows"></tbody></table></div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const map=L.map('map').setView([15,-75],3);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap contributors'}).addTo(map);
+let pts=[],markers=[],lines=[]; const colors=['#d32f2f','#1565c0','#2e7d32','#7b1fa2','#ef6c00','#00838f','#ad1457'];
+function coord(s,axis){
+ s=s.trim().toUpperCase();const m=s.match(/^(-?\d+(?:\.\d+)?)\s*([NSEW])$/);
+ if(!m)throw `Coordenada ${axis} no válida: ${s}`;
+ let v=parseFloat(m[1]),h=m[2];if((axis==='lat'&&!['N','S'].includes(h))||(axis==='lon'&&!['E','W'].includes(h)))throw `Hemisferio incorrecto en ${s}`;
+ v=Math.abs(v)*(h==='S'||h==='W'?-1:1);if(Math.abs(v)>(axis==='lat'?90:180))throw `Coordenada fuera de rango: ${s}`;return v;
+}
+function parseLine(raw,system){
+ const f=raw.split(',').map(x=>x.trim());if(f.length!==6)throw 'Se esperan 6 campos separados por comas.';
+ const dt=f[0].split(/\s+/);if(dt.length!==2||!/^\d{8}$/.test(dt[0])||!/^\d{4}$/.test(dt[1]))throw 'Fecha/hora debe ser AAAAMMDD HHMM.';
+ const date=dt[0],time=dt[1];const y=+date.slice(0,4),mo=+date.slice(4,6),d=+date.slice(6,8),hh=+time.slice(0,2),mm=+time.slice(2,4);
+ const check=new Date(Date.UTC(y,mo-1,d,hh,mm));if(mo<1||mo>12||d<1||hh>23||mm>59||check.getUTCFullYear()!==y||check.getUTCMonth()!==mo-1||check.getUTCDate()!==d)throw 'Fecha/hora fuera de rango.';
+ const lat=coord(f[1],'lat'),lon=coord(f[2],'lon'),wind=Number(f[3]),pres=Number(f[4]),type=f[5].toUpperCase();
+ if(!Number.isFinite(wind)||wind<0)throw 'Viento inválido.';if(!Number.isFinite(pres)||pres<=0)throw 'Presión inválida.';if(!['T','S','E'].includes(type))throw 'Tipo debe ser T, S o E.';
+ return {date:`${date.slice(0,4)}-${date.slice(4,6)}-${date.slice(6,8)} ${time.slice(0,2)}:${time.slice(2,4)}`,lat,lon,wind,pres,type,system};
+}
+function windColor(w){
+ if(w<=33)return '#0057ff';
+ if(w<=63)return '#00a52b';
+ if(w<=82)return '#e6d500';
+ if(w<=95)return '#ffb45a';
+ if(w<=112)return '#ff7200';
+ if(w<=136)return '#e60000';
+ return '#8a2be2';
+}
+function isSynopticTime(date){
+ if(!date)return true;const m=date.match(/\s(\d{2}):(\d{2})$/);if(!m)return true;return ['00','06','12','18'].includes(m[1])&&m[2]==='00';
+}
+function natureMarker(p,color){
+ const latlng=[p.lat,p.lon];
+ const sizeFactor=isSynopticTime(p.date)?1:0.6; // 40% más pequeño fuera de 00/06/12/18 UTC
+ const iconSize=Math.round(16*sizeFactor);
+ // Las tres formas usan dimensiones en píxeles, como circleMarker, para mantener
+ // un tamaño visual uniforme al acercar o alejar el mapa.
+ if(p.type==='S'||p.type==='E'){
+  const shape=p.type==='S'
+   ?'<rect x="2" y="2" width="12" height="12" rx="0.5"'
+   :'<polygon points="8,1 15,14 1,14"';
+  const svg=`<svg width="${iconSize}" height="${iconSize}" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg"><${shape} fill="${color}" stroke="${color}" stroke-width="2"/></svg>`;
+  return L.marker(latlng,{icon:L.divIcon({html:svg,className:'storm-shape-icon',iconSize:[iconSize,iconSize],iconAnchor:[iconSize/2,iconSize/2]})});
+ }
+ return L.circleMarker(latlng,{radius:7*sizeFactor,color,fillColor:color,fillOpacity:1,weight:2*sizeFactor});
+}
+function render(){
+ markers.forEach(m=>map.removeLayer(m));markers=[];
+ lines.forEach(l=>map.removeLayer(l));lines=[];
+ const groups=[...new Set(pts.map(p=>p.system?.trackKey||'manual'))];
+ groups.forEach((gid,gi)=>{
+  const groupPts=pts.filter(p=>(p.system?.trackKey||'manual')===gid);
+  groupPts.forEach((p,i)=>{
+   const color=p.wind!=null?windColor(p.wind):'#777777';
+   let m=natureMarker(p,color).addTo(map).bindPopup(`<b>${p.system?.name||'Punto manual'}</b><br>Punto ${i+1}<br>${p.date||'Punto manual'}<br>${p.lat.toFixed(6)}, ${p.lon.toFixed(6)}<br>${p.wind??'—'} KT · ${p.pres??'—'} MB · ${p.type??'—'}`);
+   markers.push(m);
+  });
+  for(let i=0;i<groupPts.length-1;i++){
+   const p=groupPts[i],next=groupPts[i+1];
+   const color=p.wind!=null?windColor(p.wind):'#777777';
+   lines.push(L.polyline([[p.lat,p.lon],[next.lat,next.lon]],{color,weight:3}).addTo(map));
+  }
+ });
+ document.getElementById('rows').innerHTML=pts.map((p,i)=>`<tr><td>${i+1}</td><td>${p.system?`${p.system.name} (${p.system.id})`:'Manual'}</td><td>${p.date||'—'}</td><td>${p.lat.toFixed(6)}</td><td>${p.lon.toFixed(6)}</td><td>${p.wind??'—'}</td><td>${p.pres??'—'}</td><td>${p.type??'—'}</td></tr>`).join('');
+ document.getElementById('status').textContent=`Puntos colocados: ${pts.length} · Sistemas: ${groups.length} · Colores según viento y formas según naturaleza.`;
+}
+function parseText(text){
+ const lines=text.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);let parsed=[],errs=[],current=null,trackCount=0;
+ lines.forEach((s,i)=>{
+  if(/^(\d{8})\s+\d{4},/.test(s)){
+   if(!current){errs.push(`Línea ${i+1}: falta encabezado del ciclón antes de los puntos.`);return}
+   try{parsed.push(parseLine(s,current))}catch(e){errs.push(`Línea ${i+1}: ${e}`)}
+  }else{
+   const f=s.split(',').map(x=>x.trim());
+   if(f.length===3&&f[0]&&!/^[-+]?\d/.test(f[0])&&/^\d{4}$/.test(f[1])&&f[2]){
+    trackCount++;current={name:f[0],year:f[1],id:f[2],trackKey:'track-'+trackCount}; 
+   }else errs.push(`Línea ${i+1}: encabezado inválido. Use NOMBRE, AÑO, ID.`);
+  }
+ });
+ return {parsed,errs};
+}
+function interpolatePoints(records,stepMinutes){
+ const result=[],groups=new Map();
+ records.forEach(p=>{const key=p.system?.trackKey||'manual';if(!groups.has(key))groups.set(key,[]);groups.get(key).push(p)});
+ for(const arr of groups.values()){
+  arr.sort((a,b)=>Date.parse(a.date.replace(' ','T')+'Z')-Date.parse(b.date.replace(' ','T')+'Z'));
+  if(arr.length===1){result.push(arr[0]);continue;}
+  for(let k=0;k<arr.length-1;k++){
+   const a=arr[k],b=arr[k+1],ta=Date.parse(a.date.replace(' ','T')+'Z'),tb=Date.parse(b.date.replace(' ','T')+'Z');
+   const mins=Math.round((tb-ta)/60000);
+   if(mins<=0){continue;}
+   for(let m=0;m<mins;m+=stepMinutes){
+    const f=m/mins,dt=new Date(ta+m*60000),date=dt.toISOString().slice(0,16).replace('T',' ');
+    result.push({date,lat:a.lat+(b.lat-a.lat)*f,lon:a.lon+(b.lon-a.lon)*f,wind:Math.round((a.wind+(b.wind-a.wind)*f)/5)*5,pres:Math.round(a.pres+(b.pres-a.pres)*f),type:a.type,system:a.system});
+   }
+  }
+  result.push(arr[arr.length-1]);
+ }
+ return result;
+}
+document.getElementById('process').onclick=()=>{
+ const result=parseText(document.getElementById('data').value);pts=interpolatePoints(result.parsed,Number(document.getElementById('interpStep').value)||1);
+ document.getElementById('errors').textContent=result.errs.join(' · ');
+ render();if(pts.length>1)map.fitBounds(L.latLngBounds(pts.map(p=>[p.lat,p.lon])),{padding:[25,25]});else if(pts.length===1)map.setView([pts[0].lat,pts[0].lon],6);
+ if(!pts.length)document.getElementById('status').textContent='No se pudo interpretar ningún punto. Revise los encabezados y registros.';
+};
+map.on('click',e=>{pts.push({lat:e.latlng.lat,lon:e.latlng.lng,system:null});render()});
+document.getElementById('undo').onclick=()=>{if(pts.length){pts.pop();render()}};
+document.getElementById('clear').onclick=()=>{pts=[];document.getElementById('errors').textContent='';render()};
+document.getElementById('fit').onclick=()=>{if(pts.length>1)map.fitBounds(L.latLngBounds(pts.map(p=>[p.lat,p.lon])),{padding:[30,30]});else if(pts.length===1)map.setView([pts[0].lat,pts[0].lon],7)};
+render();
+</script>
+</body></html>

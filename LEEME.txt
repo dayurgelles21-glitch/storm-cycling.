@@ -1,0 +1,22 @@
+STORM CYCLING v3.4 — SITIO WEB INTEGRADO
+
+Contenido listo para publicar en GitHub Pages. Incluye dos pantallas independientes:
+- Storm Cycling: conserva el planificador de expediciones y la velocidad configurable min/km o km/h.
+- Trayectorias de Ciclones: incorpora el procesador de múltiples trayectorias, interpolación, mapa y tabla.
+
+ARCHIVOS (7)
+1. index.html — aplicación principal y navegación entre pantallas.
+2. storm-cycling.html — descarga HTML de Storm Cycling.
+3. trayectorias-ciclones.html — pantalla Trayectorias de Ciclones.
+4. sw.js — service worker y caché de los archivos de la aplicación.
+5. manifest.webmanifest — configuración PWA.
+6. icon.svg — icono.
+7. LEEME.txt — estas instrucciones.
+
+PUBLICACIÓN
+1. Sube los 7 archivos directamente a la raíz del repositorio GitHub, reemplazando los anteriores cuando corresponda.
+2. En GitHub: Settings > Pages > Deploy from a branch > main > /(root).
+3. Espera a que GitHub Pages publique la actualización.
+4. Abre la dirección de GitHub Pages y utiliza los dos botones superiores para cambiar de pantalla.
+
+La aplicación utiliza Leaflet y mapas/servicios externos; algunas funciones necesitan conexión a Internet. El service worker actualiza la caché con esta versión.
